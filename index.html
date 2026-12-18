@@ -347,11 +347,11 @@ function tick(){
   }
   setTimeout(tick,120);
 }
+const moved=(x,y)=>Math.max(...x.pts.map((p,i)=>Math.hypot(p[0]-y.pts[i][0],p[1]-y.pts[i][1])));
 function stable(){
-  const a=detHist[detHist.length-1], b=detHist[detHist.length-2], c=detHist[detHist.length-3];
-  if(!a||!b||!c) return false;
-  const mv=(x,y)=>Math.max(...x.pts.map((p,i)=>Math.hypot(p[0]-y.pts[i][0],p[1]-y.pts[i][1])));
-  return mv(a,b)<3 && mv(b,c)<3;
+  const a=detHist[detHist.length-1], b=detHist[detHist.length-2];
+  if(!a||!b) return false;
+  return moved(a,b) < Math.max(5, prev.width*0.02);   // ~10 px at 480 wide: fine for a hand-held phone
 }
 prev.addEventListener('click',e=>{
   if(!picking||!lastFrame) return;
@@ -400,7 +400,7 @@ async function identify(){
     const t=await ocr(cv,6); txt+=t.replace(/\s+/g,' ')+' | ';
     for(const [s,n] of parseInfo(t)){
       const c=await scry(`https://api.scryfall.com/cards/${encodeURIComponent(s.toLowerCase())}/${encodeURIComponent(n)}`);
-      if(c&&c.object==='card') return {card:c, how:`${s} ${n}`, txt};
+      if(c&&c.object==='card'){ toCanvas(warpBox(getRegion,H,S.boxName,1.4),$('cName')); return {card:c, how:`set code ${s} ${n}`, txt}; }
     }
   }
   for(const o of [S.orient, OPP[S.orient]]){
@@ -446,7 +446,7 @@ async function scanOnce(){
     const c=r.card, g=groupOf(c), names=groupNames(), side=sideFor(g,+S.pass);
     const h=helpers(c);
     $('cname').textContent=c.name;
-    $('cmeta').textContent=`${c.set.toUpperCase()} ${c.collector_number} · ${c.rarity} · $${h.price.toFixed(2)} · via ${r.how}`;
+    $('cmeta').textContent=`${c.set_name} (${c.set.toUpperCase()} #${c.collector_number}) · ${c.rarity} · $${h.price.toFixed(2)} · found by ${r.how}`;
     $('dec').textContent=(side==='L'?'← LEFT':'RIGHT →')+'  '; $('dec').className=side;
     $('dec').append(Object.assign(document.createElement('div'),{textContent:names[g],style:'font-size:16px;font-weight:600'}));
     count[side]++; showStats(); log(`${c.name} (${c.set} ${c.collector_number}) → ${names[g]} → ${side}`);
@@ -457,7 +457,8 @@ async function scanOnce(){
 function showStats(){ $('stats').textContent=`Sorted: ${count.L} left, ${count.R} right, ${count.U} unread`; }
 async function autoLoop(){
   while(auto){
-    if(!stable()){ await sleep(150); continue; }
+    if(!stable()){ alertBox(lastDet?'Auto: hold steady…':'Auto: waiting for a card (no green outline yet)'); await sleep(150); continue; }
+    alertBox('Auto: reading card…');
     const r=await scanOnce(); if(!auto) break;
     let side=r&&r.side;
     if(!side){ if(S.unread==='stop'){ setAuto(false); alertBox('Stopped: card could not be read. Fix it and press Auto again.'); break; } side=S.unread; }
@@ -467,9 +468,13 @@ async function autoLoop(){
       detHist=[]; await sleep(350);
       if(!lastDet){ await sleep(500); if(!lastDet){ setAuto(false); alertBox('Hopper empty. Done with this pass.'); break; } }
     }else{
-      alertBox('No sorter connected: move the card away, then put the next one down.');
-      const ref=detHist[detHist.length-1];
-      while(auto){ await sleep(150); const d=lastDet; if(!d||!ref||Math.hypot(d.pts[0][0]-ref.pts[0][0],d.pts[0][1]-ref.pts[0][1])>25) break; }
+      alertBox('Auto: done. Take this card away and put the next one down.');
+      const ref=detHist[detHist.length-1]; let gone=0;
+      while(auto){ await sleep(150); const d=lastDet;
+        gone = d ? 0 : gone+1;
+        if(gone>=3) break;                                              // card removed
+        if(d&&ref&&moved(d,ref)>prev.width*0.12) break;                 // card swapped or shifted a lot
+      }
       detHist=[];
     }
   }
