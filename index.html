@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Card sorter</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#0b0d14,#e8ebf5);--mut:light-dark(#4a5068,#9aa2bd);--pale:light-dark(#eef2ff,#141a2e);--line:light-dark(#d5dcf2,#26304d);--cob:#1240e0;--ok:#0a8f4a;--bad:#c62828}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,sans-serif}
+header{background:var(--cob);color:#fff;padding:12px 16px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+header h1{font-size:20px;margin:0}
+.pills{display:flex;gap:6px;flex-wrap:wrap}
+.pill{font-size:12px;padding:3px 8px;border-radius:99px;background:#ffffff26}
+.pill.on{background:#fff;color:var(--cob)}
+main{max-width:760px;margin:0 auto;padding:12px 16px 40px}
+section{border:1px solid var(--line);padding:12px;margin:12px 0;background:var(--bg)}
+h2{font-size:15px;margin:0 0 8px;color:var(--mut);font-weight:600}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0}
+button{font:inherit;font-size:15px;min-height:44px;padding:0 14px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:8px}
+button.pri{background:var(--cob);color:#fff;border-color:var(--cob)}
+button.on{background:var(--ok);color:#fff;border-color:var(--ok)}
+input,select,textarea{font:inherit;font-size:16px;min-height:40px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+textarea{width:100%;min-height:60px;font-family:ui-monospace,monospace;font-size:14px}
+label{font-size:14px;color:var(--mut)}
+#view{position:relative;background:#000;width:100%}
+#prev{display:block;width:100%;height:auto;touch-action:manipulation}
+#vid{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+#hint{font-size:13px;color:var(--mut);margin-top:6px}
+#dec{font-size:48px;font-weight:800;text-align:center;padding:6px;border-radius:8px;background:var(--pale)}
+#dec.L{background:#1240e01f;color:var(--cob)}#dec.R{background:#c628281f;color:var(--bad)}
+#cname{font-size:20px;font-weight:600}
+.meta{font-size:14px;color:var(--mut)}
+.crops canvas{max-width:100%;border:1px solid var(--line);display:block;margin-top:6px;background:#888}
+.groups{font-size:14px}.groups div{padding:2px 0}
+.tag{display:inline-block;min-width:22px;text-align:center;font-weight:700;border-radius:4px;margin-right:6px}
+.tag.L{background:#1240e01f;color:var(--cob)}.tag.R{background:#c628281f;color:var(--bad)}
+#instr{background:var(--pale);padding:8px;border-radius:8px;font-size:14px}
+#log{font:12px/1.4 ui-monospace,monospace;max-height:180px;overflow:auto;white-space:pre-wrap;color:var(--mut)}
+details summary{cursor:pointer;min-height:32px}
+</style>
+</head>
+<body>
+<header><h1>Card sorter</h1>
+<div class="pills"><span class="pill" id="pCam">camera</span><span class="pill" id="pOcr">ocr</span><span class="pill" id="pBot">sorter</span></div></header>
+<main>
+
+<section>
+<div id="view"><canvas id="prev" width="480" height="270"></canvas><video id="vid" playsinline muted autoplay></video></div>
+<div id="hint">Start the camera, then hold the phone over a card lying on a plain surface that contrasts with its border.</div>
+<div class="row">
+<button class="pri" id="bCam">Start camera</button>
+<button id="bScan">Scan</button>
+<button id="bAuto">Auto: off</button>
+</div>
+</section>
+
+<section>
+<div id="dec">–</div>
+<div id="cname" style="margin-top:8px">No card yet</div>
+<div class="meta" id="cmeta"></div>
+<div class="crops"><canvas id="cInfo" width="10" height="10"></canvas><canvas id="cName" width="10" height="10"></canvas></div>
+<div class="meta" id="ocrTxt"></div>
+<div class="meta" id="stats">Sorted: 0 left, 0 right, 0 unread</div>
+</section>
+
+<section>
+<h2>Rule</h2>
+<div class="row">
+<label for="mode">Mode</label>
+<select id="mode"><option value="filter">Filter (yes/no)</option><option value="sort">Sort into groups</option></select>
+<select id="preset"></select>
+<input id="param" style="width:110px">
+</div>
+<textarea id="expr" placeholder="price >= 1 && rarity == 'rare'"></textarea>
+<div class="meta" id="exprHelp">Custom rules are JavaScript. Available: c (Scryfall card), price, colors, ci, type, cmc, rarity, set, name, isLand. Filter: return true for right. Sort: return a group number from 0.</div>
+<div class="row" id="nGroupsRow"><label for="nGroups">Groups</label><input id="nGroups" type="number" min="2" max="16" value="4" style="width:80px"></div>
+<div class="row"><label for="pass">Pass</label><select id="pass"></select></div>
+<div id="instr"></div>
+<div class="groups" id="groups"></div>
+</section>
+
+<section>
+<h2>Sorter connection</h2>
+<div class="row"><label for="dev">Device ID</label><input id="dev" style="flex:1" placeholder="sorter-yourname-1234"></div>
+<div class="row"><label for="broker">Broker</label><input id="broker" style="flex:1"></div>
+<div class="row"><button id="bConn">Connect</button><button id="bL">Flick left</button><button id="bR">Flick right</button></div>
+<div class="row"><label for="ms">Flick time</label><input id="ms" type="range" min="60" max="600" step="10" value="200" style="flex:1"><span id="msOut">200 ms</span></div>
+<div class="row"><label><input type="checkbox" id="swap"> Swap left and right (motor wired backwards)</label></div>
+<div class="row"><label for="unread">Unreadable card</label><select id="unread"><option value="stop">Stop and wait</option><option value="L">Send left</option><option value="R">Send right</option></select></div>
+</section>
+
+<details><summary>Camera and detection settings</summary>
+<section>
+<div class="row"><label for="camSel">Camera</label><select id="camSel" style="flex:1"><option value="">Default back camera</option></select></div>
+<div class="row"><label for="orient">Card bottom edge points</label>
+<select id="orient"><option value="down">down</option><option value="up">up</option><option value="left">left</option><option value="right">right</option></select></div>
+<div class="row"><label for="bgMode">Background</label>
+<select id="bgMode"><option value="auto">Auto (edges of the picture)</option><option value="pick">Picked colour</option></select>
+<button id="bPick">Pick: tap the picture</button><span id="bgSw" style="width:28px;height:28px;border:1px solid var(--line);display:inline-block"></span></div>
+<div class="row"><label for="thr">Contrast threshold</label><input id="thr" type="range" min="20" max="160" value="60" style="flex:1"><span id="thrOut">60</span></div>
+<div class="row"><label for="boxInfo">Set code box</label><input id="boxInfo" style="flex:1"></div>
+<div class="row"><label for="boxName">Name box</label><input id="boxName" style="flex:1"></div>
+<div class="meta">Boxes are x0, y0, x1, y1 as fractions of an upright card.</div>
+</section>
+</details>
+
+<section><h2>Log</h2><div id="log"></div></section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script>
+//CORE-START
+const CW = 630, CH = 880;   // canonical card, 0.1 mm units
+
+function median(a){ a.sort((x,y)=>x-y); return a[a.length>>1]; }
+
+// Find the card in a small RGBA frame. Returns {pts:[TL,TR,BR,BL], area} in frame px, or null.
+function detectCard(img, w, h, bg, thr){
+  const d = img.data;
+  if(!bg){
+    const r=[],g=[],b=[]; const ring=3;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      if(x>=ring&&x<w-ring&&y>=ring&&y<h-ring) continue;
+      const i=(y*w+x)*4; r.push(d[i]); g.push(d[i+1]); b.push(d[i+2]);
+    }
+    bg=[median(r),median(g),median(b)];
+  }
+  const t2=thr*thr, N=w*h, mask=new Uint8Array(N);
+  for(let p=0,i=0;p<N;p++,i+=4){
+    const dr=d[i]-bg[0], dg=d[i+1]-bg[1], db=d[i+2]-bg[2];
+    mask[p] = (dr*dr+dg*dg+db*db) > t2 ? 1 : 0;
+  }
+  const lab=new Int32Array(N), stack=new Int32Array(N);
+  let best=null, id=0;
+  for(let s=0;s<N;s++){
+    if(!mask[s]||lab[s]) continue;
+    id++; let sp=0; stack[sp++]=s; lab[s]=id;
+    let n=0, border=false, sMin=1e9,sMax=-1e9,dMin=1e9,dMax=-1e9, pts=[null,null,null,null];
+    while(sp){
+      const p=stack[--sp], x=p%w, y=(p/w)|0; n++;
+      if(x===0||y===0||x===w-1||y===h-1) border=true;
+      const su=x+y, df=x-y;
+      if(su<sMin){sMin=su;pts[0]=[x,y];} if(su>sMax){sMax=su;pts[2]=[x,y];}
+      if(df>dMax){dMax=df;pts[1]=[x,y];} if(df<dMin){dMin=df;pts[3]=[x,y];}
+      if(x>0&&mask[p-1]&&!lab[p-1]){lab[p-1]=id;stack[sp++]=p-1;}
+      if(x<w-1&&mask[p+1]&&!lab[p+1]){lab[p+1]=id;stack[sp++]=p+1;}
+      if(y>0&&mask[p-w]&&!lab[p-w]){lab[p-w]=id;stack[sp++]=p-w;}
+      if(y<h-1&&mask[p+w]&&!lab[p+w]){lab[p+w]=id;stack[sp++]=p+w;}
+    }
+    if(border || n < N*0.03) continue;
+    if(!best || n>best.area) best={pts, area:n};
+  }
+  if(!best) return null;
+  // sanity: roughly a card-shaped quadrilateral
+  const P=best.pts, L=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+  const s1=(L(P[0],P[1])+L(P[2],P[3]))/2, s2=(L(P[1],P[2])+L(P[3],P[0]))/2;
+  const ar=Math.max(s1,s2)/Math.min(s1,s2);
+  if(ar<1.2||ar>1.65) return null;
+  const quadArea=Math.abs(shoelace(P));
+  if(best.area < quadArea*0.6) return null;
+  best.bg=bg;
+  return best;
+}
+function shoelace(P){ let a=0; for(let i=0;i<4;i++){const p=P[i],q=P[(i+1)%4]; a+=p[0]*q[1]-q[0]*p[1];} return a/2; }
+
+// Map image-order corners [TL,TR,BR,BL] to the card's own TL,TR,BR,BL.
+function orientCorners(P, orient){
+  const portrait = Math.hypot(P[0][0]-P[3][0],P[0][1]-P[3][1]) > Math.hypot(P[0][0]-P[1][0],P[0][1]-P[1][1]);
+  if(portrait && (orient==='left'||orient==='right')) orient='down';
+  if(!portrait && (orient==='down'||orient==='up')) orient='right';
+  const [TL,TR,BR,BL]=P;
+  return {down:[TL,TR,BR,BL], up:[BR,BL,TL,TR], right:[BL,TL,TR,BR], left:[TR,BR,BL,TL]}[orient];
+}
+const OPP={down:'up',up:'down',left:'right',right:'left'};
+
+function solve(A,b){
+  const n=b.length;
+  for(let c=0;c<n;c++){
+    let m=c; for(let r=c+1;r<n;r++) if(Math.abs(A[r][c])>Math.abs(A[m][c])) m=r;
+    [A[c],A[m]]=[A[m],A[c]]; [b[c],b[m]]=[b[m],b[c]];
+    for(let r=0;r<n;r++){ if(r===c) continue; const f=A[r][c]/A[c][c];
+      for(let k=c;k<n;k++) A[r][k]-=f*A[c][k]; b[r]-=f*b[c]; }
+  }
+  return b.map((v,i)=>v/A[i][i]);
+}
+// homography from canonical card coords (u,v) to image (x,y)
+function homography(dst){
+  const src=[[0,0],[CW,0],[CW,CH],[0,CH]], A=[], b=[];
+  for(let i=0;i<4;i++){ const [u,v]=src[i],[x,y]=dst[i];
+    A.push([u,v,1,0,0,0,-u*x,-v*x]); b.push(x);
+    A.push([0,0,0,u,v,1,-u*y,-v*y]); b.push(y); }
+  const h=solve(A,b);
+  return (u,v)=>{ const z=h[6]*u+h[7]*v+1; return [(h[0]*u+h[1]*v+h[2])/z,(h[3]*u+h[4]*v+h[5])/z]; };
+}
+
+// Sample a box of the card (fractions) into a grey Uint8 image, white text on dark gets inverted.
+function warpBox(getRegion, H, box, k){
+  const u0=box[0]*CW,v0=box[1]*CH,u1=box[2]*CW,v1=box[3]*CH;
+  const ow=Math.round((u1-u0)*k), oh=Math.round((v1-v0)*k);
+  const cs=[H(u0,v0),H(u1,v0),H(u1,v1),H(u0,v1)];
+  const bx0=Math.floor(Math.min(...cs.map(c=>c[0])))-2, by0=Math.floor(Math.min(...cs.map(c=>c[1])))-2;
+  const bx1=Math.ceil(Math.max(...cs.map(c=>c[0])))+2, by1=Math.ceil(Math.max(...cs.map(c=>c[1])))+2;
+  const R=getRegion(bx0,by0,bx1-bx0,by1-by0); // {data,width,height,x,y}
+  const out=new Uint8ClampedArray(ow*oh); const d=R.data, rw=R.width, rh=R.height;
+  for(let oy=0;oy<oh;oy++)for(let ox=0;ox<ow;ox++){
+    let [x,y]=H(u0+(ox+.5)/k, v0+(oy+.5)/k); x-=R.x+.5; y-=R.y+.5;
+    const x0=Math.max(0,Math.min(rw-2,Math.floor(x))), y0=Math.max(0,Math.min(rh-2,Math.floor(y)));
+    const fx=Math.min(1,Math.max(0,x-x0)), fy=Math.min(1,Math.max(0,y-y0));
+    const g=(xx,yy)=>{const i=(yy*rw+xx)*4; return .299*d[i]+.587*d[i+1]+.114*d[i+2];};
+    out[oy*ow+ox]=(g(x0,y0)*(1-fx)+g(x0+1,y0)*fx)*(1-fy)+(g(x0,y0+1)*(1-fx)+g(x0+1,y0+1)*fx)*fy;
+  }
+  // stretch contrast, make text dark on light
+  const hist=new Uint32Array(256); for(const v of out) hist[v|0]++;
+  const pct=q=>{let s=0,t=out.length*q; for(let i=0;i<256;i++){s+=hist[i]; if(s>=t) return i;} return 255;};
+  const lo=pct(.03), hi=pct(.97), mid=pct(.5), inv = mid < (lo+hi)/2;
+  for(let i=0;i<out.length;i++){ let v=(out[i]-lo)*255/Math.max(1,hi-lo); out[i]=inv?255-v:v; }
+  return {gray:out,w:ow,h:oh};
+}
+
+const LANGS='EN|ES|FR|DE|IT|PT|JA|JP|KO|RU|ZHS|ZHT|CS|CT|PH';
+function parseInfo(text){
+  const T=text.toUpperCase().replace(/[|]/g,'I');
+  const lines=T.split('\n').map(s=>s.trim()).filter(Boolean);
+  const nums=[], sets=[];
+  const addN=n=>{ n=n.replace(/O/g,'0').replace(/[IL]/g,'1').replace(/S/g,'5').replace(/^0+(?=\d)/,''); if(/^\d{1,4}$/.test(n)&&!nums.includes(n)) nums.push(n); };
+  for(const ln of lines){
+    for(const m of ln.matchAll(/(?:^|[^A-Z0-9])([0-9O]{1,4})(?:\s*\/\s*[0-9O]{1,4})?(?=$|[^A-Z0-9])/g)) addN(m[1]);
+    const m=ln.match(new RegExp('([A-Z0-9]{3,5})\\s*[•·.*+\\-]?\\s*(?:'+LANGS+')\\b'));
+    if(m && /[A-Z]/.test(m[1]) && !sets.includes(m[1])) sets.push(m[1]);
+  }
+  if(!sets.length) for(const ln of lines) for(const tok of ln.split(/[^A-Z0-9]+/))
+    if(tok.length>=3&&tok.length<=5&&/[A-Z]/.test(tok)&&/^[A-Z0-9]+$/.test(tok)&&!sets.includes(tok)) sets.push(tok);
+  const c=[]; for(const s of sets.slice(0,3)) for(const n of nums.slice(0,3)) c.push([s,n]);
+  return c;
+}
+
+// Radix passes: which way a group goes on a pass, and how to restack after it
+function passesFor(n){ return Math.max(1, Math.ceil(Math.log2(n))); }
+function sideFor(group, pass){ return (group>>(pass-1))&1 ? 'R' : 'L'; }
+function restack(pass, B){ return (B-pass)%2===0 ? 'Put the LEFT pile on top of the RIGHT pile.' : 'Put the RIGHT pile on top of the LEFT pile.'; }
+//CORE-END
+
+const $=id=>document.getElementById(id);
+const S=Object.assign({dev:'', broker:'wss://broker.hivemq.com:8884/mqtt', ms:200, swap:false, unread:'stop', cam:'', orient:'down',
+  bgMode:'auto', bg:null, thr:60, boxInfo:[.02,.915,.55,.99], boxName:[.05,.035,.80,.105], mode:'filter', preset:'price', param:'1', expr:'', nGroups:4, pass:1},
+  (()=>{try{return JSON.parse(localStorage.getItem('mtgsorter')||'{}')}catch(e){return {}}})());
+const save=()=>{try{localStorage.setItem('mtgsorter',JSON.stringify(S))}catch(e){}};
+const log=m=>{const l=$('log'); l.textContent=new Date().toLocaleTimeString()+'  '+m+'\n'+l.textContent.slice(0,4000);};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+// ---------- rules ----------
+const H_={};
+function helpers(c){
+  const f=c.card_faces?.[0]||{};
+  return {c, price:+(c.prices?.usd??c.prices?.usd_foil??c.prices?.usd_etched??0)||0, colors:c.colors??f.colors??[], ci:c.color_identity||[],
+    type:c.type_line||f.type_line||'', cmc:c.cmc??0, rarity:c.rarity, set:c.set, name:c.name, isLand:/\bLand\b/.test(c.type_line||'')};
+}
+const PRESETS={
+  filter:{
+    price:{label:'Price at least $', param:'1', fn:(h,p)=>h.price>=+p, desc:p=>['Under $'+p,'$'+p+' or more']},
+    rare:{label:'Rare or mythic', fn:h=>h.rarity==='rare'||h.rarity==='mythic', desc:()=>['Common or uncommon','Rare or mythic']},
+    set:{label:'In set (code)', param:'mh3', fn:(h,p)=>p.toLowerCase().split(/[ ,]+/).includes(h.set), desc:p=>['Other sets','Set '+p.toUpperCase()]},
+    land:{label:'Is a land', fn:h=>h.isLand, desc:()=>['Non-land','Land']},
+    custom:{label:'Custom expression', desc:()=>['false','true']},
+  },
+  sort:{
+    color:{label:'Colour', groups:['White','Blue','Black','Red','Green','Multicolour','Colourless','Land'],
+      fn:h=>{ if(h.isLand) return 7; const c=h.colors; if(c.length>1) return 5; if(!c.length) return 6; return 'WUBRG'.indexOf(c[0]); }},
+    price:{label:'Price tiers', param:'0.25,1,5', groups:null,
+      fn:(h,p)=>{const t=p.split(',').map(Number); let g=0; while(g<t.length&&h.price>=t[g]) g++; return g;}},
+    rarity:{label:'Rarity', groups:['Common','Uncommon','Rare','Mythic'], fn:h=>Math.max(0,['common','uncommon','rare','mythic'].indexOf(h.rarity))},
+    type:{label:'Card type', groups:['Creature','Instant or sorcery','Artifact or enchantment','Land','Other'],
+      fn:h=>/Creature/.test(h.type)?0:/Instant|Sorcery/.test(h.type)?1:/Artifact|Enchantment/.test(h.type)?2:h.isLand?3:4},
+    cmc:{label:'Mana value', groups:['0','1','2','3','4','5','6','7+'], fn:h=>Math.min(7,Math.floor(h.cmc))},
+    custom:{label:'Custom expression', groups:null},
+  }
+};
+function groupNames(){
+  const P=PRESETS[S.mode][S.preset];
+  if(S.mode==='filter') return P.desc(S.param);
+  if(S.preset==='price'){ const t=S.param.split(',').map(s=>s.trim()).filter(Boolean); return t.map((v,i)=>i?`$${t[i-1]}–$${v}`:`Under $${v}`).concat([`$${t[t.length-1]}+`]); }
+  if(S.preset==='custom') return Array.from({length:+S.nGroups},(_,i)=>'Group '+i);
+  return P.groups;
+}
+function compileExpr(){ try{ return new Function('h','with(h){return ('+(S.expr||'false')+');}'); }catch(e){ return null; } }
+function groupOf(card){
+  const h=helpers(card), P=PRESETS[S.mode][S.preset], n=groupNames().length;
+  let g;
+  if(S.preset==='custom'){ const f=compileExpr(); if(!f) throw new Error('Custom expression has a syntax error'); g=f(h); }
+  else g=P.fn(h,S.param);
+  if(S.mode==='filter') return g?1:0;
+  g=Math.floor(+g); if(!(g>=0)) g=n-1; return Math.min(g,n-1);
+}
+function renderRule(){
+  const ps=PRESETS[S.mode]; if(!ps[S.preset]) S.preset=Object.keys(ps)[0];
+  $('mode').value=S.mode;
+  $('preset').innerHTML=Object.entries(ps).map(([k,v])=>`<option value="${k}">${v.label}</option>`).join('');
+  $('preset').value=S.preset;
+  const P=ps[S.preset]; $('param').style.display=P.param!==undefined?'':'none';
+  if(P.param!==undefined && (S.param===''||S._pp!==S.mode+S.preset)) S.param=P.param;
+  S._pp=S.mode+S.preset; $('param').value=S.param;
+  const cust=S.preset==='custom';
+  $('expr').style.display=$('exprHelp').style.display=cust?'':'none';
+  $('nGroupsRow').style.display=cust&&S.mode==='sort'?'':'none';
+  $('expr').value=S.expr; $('nGroups').value=S.nGroups;
+  const names=groupNames(), B=S.mode==='filter'?1:passesFor(names.length);
+  if(S.pass>B) S.pass=1;
+  $('pass').innerHTML=Array.from({length:B},(_,i)=>`<option value="${i+1}">Pass ${i+1} of ${B}</option>`).join('');
+  $('pass').value=S.pass;
+  $('instr').textContent = S.mode==='filter' ? `Left pile: ${names[0]}. Right pile: ${names[1]}.` : (B===1? 'One pass. ' :'Run every card through each pass in order. ')+
+    `After pass ${S.pass}: ${restack(+S.pass,B)}`+(+S.pass===B?` The finished stack has ${esc(names[0])} on top.`:` Then load the whole stack for pass ${+S.pass+1}.`);
+  $('groups').innerHTML=names.map((n,i)=>{const s=sideFor(i,+S.pass); return `<div><span class="tag ${s}">${s}</span>${esc(n)}</div>`;}).join('');
+  save();
+}
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+// ---------- camera + preview ----------
+const vid=$('vid'), prev=$('prev'), pctx=prev.getContext('2d',{willReadFrequently:true});
+const full=document.createElement('canvas'), fctx=full.getContext('2d',{willReadFrequently:true});
+let stream=null, lastDet=null, lastFrame=null, picking=false, detHist=[];
+async function startCam(){
+  try{
+    if(stream) stream.getTracks().forEach(t=>t.stop());
+    const v={width:{ideal:3840},height:{ideal:2160}};
+    if(S.cam) v.deviceId={exact:S.cam}; else v.facingMode='environment';
+    stream=await navigator.mediaDevices.getUserMedia({video:v,audio:false});
+    vid.srcObject=stream; await vid.play();
+    $('pCam').classList.add('on'); $('bCam').textContent='Restart camera';
+    const devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
+    $('camSel').innerHTML='<option value="">Default back camera</option>'+devs.map(d=>`<option value="${esc(d.deviceId)}">${esc(d.label||'Camera')}</option>`).join('');
+    $('camSel').value=S.cam;
+    log(`Camera ${vid.videoWidth}×${vid.videoHeight}`);
+  }catch(e){ log('Camera failed: '+e.message); alertBox('Camera failed: '+e.message+'. The page must be opened over https.'); }
+}
+function alertBox(m){ $('hint').textContent=m; }
+function tick(){
+  if(vid.videoWidth){
+    const w=prev.width=480, h=prev.height=Math.round(480*vid.videoHeight/vid.videoWidth);
+    pctx.drawImage(vid,0,0,w,h);
+    lastFrame=pctx.getImageData(0,0,w,h);
+    lastDet=detectCard(lastFrame,w,h,S.bgMode==='pick'?S.bg:null,+S.thr);
+    detHist.push(lastDet); if(detHist.length>4) detHist.shift();
+    if(lastDet){ const P=lastDet.pts; pctx.strokeStyle='#00e676'; pctx.lineWidth=3; pctx.beginPath(); P.forEach((p,i)=>i?pctx.lineTo(...p):pctx.moveTo(...p)); pctx.closePath(); pctx.stroke();
+      const c=orientCorners(P,S.orient)[3]; pctx.fillStyle='#ff1744'; pctx.beginPath(); pctx.arc(c[0],c[1],6,0,7); pctx.fill(); }
+  }
+  setTimeout(tick,120);
+}
+function stable(){
+  const a=detHist[detHist.length-1], b=detHist[detHist.length-2], c=detHist[detHist.length-3];
+  if(!a||!b||!c) return false;
+  const mv=(x,y)=>Math.max(...x.pts.map((p,i)=>Math.hypot(p[0]-y.pts[i][0],p[1]-y.pts[i][1])));
+  return mv(a,b)<3 && mv(b,c)<3;
+}
+prev.addEventListener('click',e=>{
+  if(!picking||!lastFrame) return;
+  const r=prev.getBoundingClientRect(), x=Math.floor((e.clientX-r.left)*prev.width/r.width), y=Math.floor((e.clientY-r.top)*prev.height/r.height);
+  const i=(y*prev.width+x)*4, d=lastFrame.data; S.bg=[d[i],d[i+1],d[i+2]]; S.bgMode='pick'; picking=false;
+  $('bgMode').value='pick'; $('bPick').textContent='Pick: tap the picture'; showBg(); save(); log('Background colour picked');
+});
+function showBg(){ $('bgSw').style.background=S.bg?`rgb(${S.bg.join(',')})`:'transparent'; }
+
+// ---------- OCR + lookup ----------
+let worker=null;
+async function ocrInit(){
+  if(worker) return worker;
+  $('pOcr').textContent='ocr loading';
+  worker=await Tesseract.createWorker('eng',1);
+  $('pOcr').textContent='ocr'; $('pOcr').classList.add('on');
+  return worker;
+}
+function toCanvas(g, cv){
+  cv.width=g.w; cv.height=g.h; const ctx=cv.getContext('2d'), im=ctx.createImageData(g.w,g.h);
+  for(let i=0;i<g.gray.length;i++){ const v=g.gray[i]; im.data.set([v,v,v,255],i*4); }
+  ctx.putImageData(im,0,0); return cv;
+}
+async function ocr(cv, psm){ const w=await ocrInit(); await w.setParameters({tessedit_pageseg_mode:String(psm)}); return (await w.recognize(cv)).data.text; }
+const cache=new Map(); let lastReq=0;
+async function scry(url){
+  if(cache.has(url)) return cache.get(url);
+  const wait=lastReq+110-Date.now(); if(wait>0) await sleep(wait); lastReq=Date.now();
+  const r=await fetch(url,{headers:{Accept:'application/json'}});
+  const j=r.ok?await r.json():null; cache.set(url,j); return j;
+}
+
+async function identify(){
+  if(!vid.videoWidth) throw new Error('Start the camera first');
+  const vw=vid.videoWidth, vh=vid.videoHeight; full.width=vw; full.height=vh; fctx.drawImage(vid,0,0);
+  const sw=480, sh=Math.round(480*vh/vw), sc=document.createElement('canvas'); sc.width=sw; sc.height=sh;
+  const sctx=sc.getContext('2d'); sctx.drawImage(full,0,0,sw,sh);
+  const det=detectCard(sctx.getImageData(0,0,sw,sh),sw,sh,S.bgMode==='pick'?S.bg:null,+S.thr);
+  if(!det) return {err:'No card found'};
+  const P=det.pts.map(p=>[p[0]*vw/sw,p[1]*vh/sh]);
+  const getRegion=(x,y,w,h)=>{ x=Math.max(0,x); y=Math.max(0,y); w=Math.min(vw-x,w); h=Math.min(vh-y,h); const im=fctx.getImageData(x,y,w,h); im.x=x; im.y=y; return im; };
+  let txt='';
+  for(const o of [S.orient, OPP[S.orient]]){
+    const H=homography(orientCorners(P,o));
+    const cv=toCanvas(warpBox(getRegion,H,S.boxInfo,2.6),$('cInfo'));
+    const t=await ocr(cv,6); txt+=t.replace(/\s+/g,' ')+' | ';
+    for(const [s,n] of parseInfo(t)){
+      const c=await scry(`https://api.scryfall.com/cards/${encodeURIComponent(s.toLowerCase())}/${encodeURIComponent(n)}`);
+      if(c&&c.object==='card') return {card:c, how:`${s} ${n}`, txt};
+    }
+  }
+  for(const o of [S.orient, OPP[S.orient]]){
+    const H=homography(orientCorners(P,o));
+    const cv=toCanvas(warpBox(getRegion,H,S.boxName,1.4),$('cName'));
+    const t=(await ocr(cv,7)).replace(/[^A-Za-z ,'\-]/g,' ').replace(/\s+/g,' ').trim(); txt+='name: '+t+' | ';
+    if(t.length<3) continue;
+    const c=await scry('https://api.scryfall.com/cards/named?fuzzy='+encodeURIComponent(t));
+    if(c&&c.object==='card') return {card:c, how:'name (printing may differ)', txt};
+  }
+  return {err:'Could not read this card', txt};
+}
+
+// ---------- sorter link ----------
+let mq=null, online=false, doneWaiter=null;
+const base=()=>'mtgsorter/'+S.dev.trim();
+function connect(){
+  if(!S.dev.trim()){ alertBox('Enter the device ID from the ESP32 sketch first.'); return; }
+  if(mq) mq.end(true);
+  mq=mqtt.connect(S.broker,{clientId:'page-'+Math.random().toString(16).slice(2,10),reconnectPeriod:3000,clean:true});
+  mq.on('connect',()=>{ mq.subscribe([base()+'/status',base()+'/online']); log('Broker connected'); mq.publish(base()+'/cmd','ms='+S.ms); });
+  mq.on('message',(t,m)=>{ m=m.toString();
+    if(t.endsWith('/online')){ online=m==='online'; $('pBot').classList.toggle('on',online); log('Sorter '+m); }
+    else if(m==='done'&&doneWaiter){ doneWaiter(); doneWaiter=null; }
+    else log('Sorter: '+m); });
+  mq.on('error',e=>log('Broker error: '+e.message));
+  mq.on('close',()=>{ $('pBot').classList.remove('on'); });
+}
+function flick(side){
+  if(!mq||!online) return Promise.resolve(false);
+  const cmd=S.swap?(side==='L'?'R':'L'):side;
+  return new Promise(res=>{ const to=setTimeout(()=>{doneWaiter=null;res(false);},3000); doneWaiter=()=>{clearTimeout(to);res(true);}; mq.publish(base()+'/cmd',cmd); });
+}
+
+// ---------- main loop ----------
+let busy=false, auto=false, wake=null; const count={L:0,R:0,U:0};
+async function scanOnce(){
+  if(busy) return null; busy=true; $('bScan').disabled=true;
+  try{
+    $('cname').textContent='Reading…';
+    const r=await identify(); $('ocrTxt').textContent=r.txt?('OCR: '+r.txt):'';
+    if(r.err){ $('cname').textContent=r.err; $('cmeta').textContent=''; $('dec').textContent='?'; $('dec').className=''; count.U++; showStats(); log(r.err); return {side:null}; }
+    const c=r.card, g=groupOf(c), names=groupNames(), side=sideFor(g,+S.pass);
+    const h=helpers(c);
+    $('cname').textContent=c.name;
+    $('cmeta').textContent=`${c.set.toUpperCase()} ${c.collector_number} · ${c.rarity} · $${h.price.toFixed(2)} · via ${r.how}`;
+    $('dec').textContent=(side==='L'?'← LEFT':'RIGHT →')+'  '; $('dec').className=side;
+    $('dec').append(Object.assign(document.createElement('div'),{textContent:names[g],style:'font-size:16px;font-weight:600'}));
+    count[side]++; showStats(); log(`${c.name} (${c.set} ${c.collector_number}) → ${names[g]} → ${side}`);
+    return {side};
+  }catch(e){ log('Error: '+e.message); $('cname').textContent=e.message; return {side:null}; }
+  finally{ busy=false; $('bScan').disabled=false; }
+}
+function showStats(){ $('stats').textContent=`Sorted: ${count.L} left, ${count.R} right, ${count.U} unread`; }
+async function autoLoop(){
+  while(auto){
+    if(!stable()){ await sleep(150); continue; }
+    const r=await scanOnce(); if(!auto) break;
+    let side=r&&r.side;
+    if(!side){ if(S.unread==='stop'){ setAuto(false); alertBox('Stopped: card could not be read. Fix it and press Auto again.'); break; } side=S.unread; }
+    if(online){
+      const ok=await flick(side);
+      if(!ok){ setAuto(false); alertBox('Stopped: the sorter did not answer.'); break; }
+      detHist=[]; await sleep(350);
+      if(!lastDet){ await sleep(500); if(!lastDet){ setAuto(false); alertBox('Hopper empty. Done with this pass.'); break; } }
+    }else{
+      alertBox('No sorter connected: move the card away, then put the next one down.');
+      const ref=detHist[detHist.length-1];
+      while(auto){ await sleep(150); const d=lastDet; if(!d||!ref||Math.hypot(d.pts[0][0]-ref.pts[0][0],d.pts[0][1]-ref.pts[0][1])>25) break; }
+      detHist=[];
+    }
+  }
+}
+async function setAuto(on){
+  auto=on; $('bAuto').textContent='Auto: '+(on?'on':'off'); $('bAuto').classList.toggle('on',on);
+  if(on){ try{ wake=await navigator.wakeLock?.request('screen'); }catch(e){} autoLoop(); }
+  else { try{ await wake?.release(); }catch(e){} wake=null; }
+}
+
+// ---------- wiring ----------
+$('bCam').onclick=startCam;
+$('bScan').onclick=scanOnce;
+$('bAuto').onclick=()=>setAuto(!auto);
+$('bConn').onclick=connect;
+$('bL').onclick=()=>flick('L'); $('bR').onclick=()=>flick('R');
+$('bPick').onclick=()=>{ picking=true; $('bPick').textContent='Now tap the background'; };
+const bind=(id,key,fn=v=>v,after)=>{ const el=$(id); const val=S[key];
+  if(el.type==='checkbox') el.checked=!!val; else el.value=Array.isArray(val)?val.join(', '):val;
+  el.addEventListener(el.tagName==='SELECT'||el.type==='checkbox'?'change':'input',()=>{ const v=el.type==='checkbox'?el.checked:fn(el.value); if(v===undefined) return; S[key]=v; save(); after&&after(); }); };
+const box=v=>{ const a=v.split(',').map(Number); return a.length===4&&a.every(x=>x>=0&&x<=1)?a:undefined; };
+bind('dev','dev'); bind('broker','broker'); bind('swap','swap'); bind('unread','unread'); bind('orient','orient');
+bind('ms','ms',Number,()=>{ $('msOut').textContent=S.ms+' ms'; mq&&mq.publish(base()+'/cmd','ms='+S.ms); }); $('msOut').textContent=S.ms+' ms';
+bind('thr','thr',Number,()=>$('thrOut').textContent=S.thr); $('thrOut').textContent=S.thr;
+bind('bgMode','bgMode'); bind('boxInfo','boxInfo',box); bind('boxName','boxName',box);
+bind('camSel','cam',v=>v,startCam);
+bind('mode','mode',v=>v,()=>{S.pass=1;renderRule();}); bind('preset','preset',v=>v,()=>{S.pass=1;renderRule();});
+bind('param','param',v=>v,renderRule); bind('expr','expr',v=>v,renderRule); bind('nGroups','nGroups',v=>Math.max(2,Math.min(16,+v||2)),renderRule);
+bind('pass','pass',Number,renderRule);
+showBg(); renderRule(); tick();
+if(S.dev) connect();
+</script>
+</body>
+</html>
