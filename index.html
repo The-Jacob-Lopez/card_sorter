@@ -23,13 +23,14 @@ button.on{background:var(--ok);color:#fff;border-color:var(--ok)}
 input,select,textarea{font:inherit;font-size:16px;min-height:40px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
 textarea{width:100%;min-height:60px;font-family:ui-monospace,monospace;font-size:14px}
 label{font-size:14px;color:var(--mut)}
-#view{position:relative;background:#000;width:100%}
-#prev{display:block;width:100%;height:auto;touch-action:manipulation}
+#view{position:relative;background:#000;width:100%;display:flex;justify-content:center}
+#prev{display:block;max-width:100%;max-height:48vh;width:auto;height:auto;touch-action:manipulation}
 #vid{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 #hint{font-size:13px;color:var(--mut);margin-top:6px}
-#dec{font-size:48px;font-weight:800;text-align:center;padding:6px;border-radius:8px;background:var(--pale)}
+#dec{font-size:30px;font-weight:800;padding:6px 10px;border-radius:8px;background:var(--pale);display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-top:8px}
+#dec small{font-size:15px;font-weight:600}
 #dec.L{background:#1240e01f;color:var(--cob)}#dec.R{background:#c628281f;color:var(--bad)}
-#cname{font-size:20px;font-weight:600}
+#cname{font-size:18px;font-weight:600;margin-top:4px}
 .meta{font-size:14px;color:var(--mut)}
 .crops canvas{max-width:100%;border:1px solid var(--line);display:block;margin-top:6px;background:#888}
 .groups{font-size:14px}.groups div{padding:2px 0}
@@ -47,6 +48,9 @@ details summary{cursor:pointer;min-height:32px}
 
 <section>
 <div id="view"><canvas id="prev" width="480" height="270"></canvas><video id="vid" playsinline muted autoplay></video></div>
+<div id="dec">–</div>
+<div id="cname">No card yet</div>
+<div class="meta" id="cmeta"></div>
 <div id="hint">Start the camera, then hold the phone over a card lying on a plain surface that contrasts with its border.</div>
 <div class="row">
 <button class="pri" id="bCam">Start camera</button>
@@ -56,9 +60,7 @@ details summary{cursor:pointer;min-height:32px}
 </section>
 
 <section>
-<div id="dec">–</div>
-<div id="cname" style="margin-top:8px">No card yet</div>
-<div class="meta" id="cmeta"></div>
+<h2>What the camera read</h2>
 <div class="crops"><canvas id="cInfo" width="10" height="10"></canvas><canvas id="cName" width="10" height="10"></canvas></div>
 <div class="meta" id="ocrTxt"></div>
 <div class="meta" id="stats">Sorted: 0 left, 0 right, 0 unread</div>
@@ -149,8 +151,8 @@ function detectCard(img, w, h, bg, thr){
       if(y>0&&mask[p-w]&&!lab[p-w]){lab[p-w]=id;stack[sp++]=p-w;}
       if(y<h-1&&mask[p+w]&&!lab[p+w]){lab[p+w]=id;stack[sp++]=p+w;}
     }
-    if(border || n < N*0.03) continue;
-    if(!best || n>best.area) best={pts, area:n};
+    if(border || n < N*0.01) continue;
+    if(!best || n>best.area) best={pts, area:n, id};
   }
   if(!best) return null;
   // sanity: roughly a card-shaped quadrilateral
@@ -159,7 +161,13 @@ function detectCard(img, w, h, bg, thr){
   const ar=Math.max(s1,s2)/Math.min(s1,s2);
   if(ar<1.2||ar>1.65) return null;
   const quadArea=Math.abs(shoelace(P));
-  if(best.area < quadArea*0.6) return null;
+  if(quadArea < N*0.03) return null;
+  // area inside the outline row by row, so art that matches the table (holes) doesn't count against it
+  let span=0;
+  for(let y=0;y<h;y++){ let a=-1,b=-1; const r=y*w;
+    for(let x=0;x<w;x++) if(lab[r+x]===best.id){ if(a<0) a=x; b=x; }
+    if(a>=0) span+=b-a+1; }
+  if(span < quadArea*0.85 || span > quadArea*1.2) return null;
   best.bg=bg;
   return best;
 }
@@ -319,7 +327,7 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 // ---------- camera + preview ----------
 const vid=$('vid'), prev=$('prev'), pctx=prev.getContext('2d',{willReadFrequently:true});
 const full=document.createElement('canvas'), fctx=full.getContext('2d',{willReadFrequently:true});
-let stream=null, lastDet=null, lastFrame=null, picking=false, detHist=[];
+let misses=0, stream=null, lastDet=null, lastFrame=null, picking=false, detHist=[];
 async function startCam(){
   try{
     if(stream) stream.getTracks().forEach(t=>t.stop());
@@ -340,8 +348,10 @@ function tick(){
     const w=prev.width=480, h=prev.height=Math.round(480*vid.videoHeight/vid.videoWidth);
     pctx.drawImage(vid,0,0,w,h);
     lastFrame=pctx.getImageData(0,0,w,h);
-    lastDet=detectCard(lastFrame,w,h,S.bgMode==='pick'?S.bg:null,+S.thr);
-    detHist.push(lastDet); if(detHist.length>4) detHist.shift();
+    const d=detectCard(lastFrame,w,h,S.bgMode==='pick'?S.bg:null,+S.thr);
+    misses = d ? 0 : misses+1;
+    if(d || misses>2) lastDet=d;
+    detHist.push(d); if(detHist.length>4) detHist.shift();
     if(lastDet){ const P=lastDet.pts; pctx.strokeStyle='#00e676'; pctx.lineWidth=3; pctx.beginPath(); P.forEach((p,i)=>i?pctx.lineTo(...p):pctx.moveTo(...p)); pctx.closePath(); pctx.stroke();
       const c=orientCorners(P,S.orient)[3]; pctx.fillStyle='#ff1744'; pctx.beginPath(); pctx.arc(c[0],c[1],6,0,7); pctx.fill(); }
   }
@@ -435,6 +445,12 @@ function flick(side){
   return new Promise(res=>{ const to=setTimeout(()=>{doneWaiter=null;res(false);},3000); doneWaiter=()=>{clearTimeout(to);res(true);}; mq.publish(base()+'/cmd',cmd); });
 }
 
+// ---------- sound: high beep = right, low = left ----------
+let actx=null;
+function beep(side){ try{ if(!actx) return; const o=actx.createOscillator(), g=actx.createGain();
+  o.frequency.value=side==='R'?880:440; g.gain.setValueAtTime(.15,actx.currentTime); g.gain.exponentialRampToValueAtTime(.001,actx.currentTime+.18);
+  o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime+.2); }catch(e){} }
+
 // ---------- main loop ----------
 let busy=false, auto=false, wake=null; const count={L:0,R:0,U:0};
 async function scanOnce(){
@@ -442,13 +458,13 @@ async function scanOnce(){
   try{
     $('cname').textContent='Reading…';
     const r=await identify(); $('ocrTxt').textContent=r.txt?('OCR: '+r.txt):'';
-    if(r.err){ $('cname').textContent=r.err; $('cmeta').textContent=''; $('dec').textContent='?'; $('dec').className=''; count.U++; showStats(); log(r.err); return {side:null}; }
+    if(r.err){ $('cname').textContent=r.err; $('cmeta').textContent=''; $('dec').textContent='?'; $('dec').className=''; log(r.err); return {side:null}; }
     const c=r.card, g=groupOf(c), names=groupNames(), side=sideFor(g,+S.pass);
     const h=helpers(c);
     $('cname').textContent=c.name;
     $('cmeta').textContent=`${c.set_name} (${c.set.toUpperCase()} #${c.collector_number}) · ${c.rarity} · $${h.price.toFixed(2)} · found by ${r.how}`;
-    $('dec').textContent=(side==='L'?'← LEFT':'RIGHT →')+'  '; $('dec').className=side;
-    $('dec').append(Object.assign(document.createElement('div'),{textContent:names[g],style:'font-size:16px;font-weight:600'}));
+    $('dec').textContent=(side==='L'?'← LEFT':'RIGHT →'); $('dec').className=side;
+    $('dec').append(Object.assign(document.createElement('small'),{textContent:names[g]})); beep(side);
     count[side]++; showStats(); log(`${c.name} (${c.set} ${c.collector_number}) → ${names[g]} → ${side}`);
     return {side};
   }catch(e){ log('Error: '+e.message); $('cname').textContent=e.message; return {side:null}; }
@@ -458,17 +474,23 @@ function showStats(){ $('stats').textContent=`Sorted: ${count.L} left, ${count.R
 async function autoLoop(){
   while(auto){
     if(!stable()){ alertBox(lastDet?'Auto: hold steady…':'Auto: waiting for a card (no green outline yet)'); await sleep(150); continue; }
-    alertBox('Auto: reading card…');
-    const r=await scanOnce(); if(!auto) break;
-    let side=r&&r.side;
-    if(!side){ if(S.unread==='stop'){ setAuto(false); alertBox('Stopped: card could not be read. Fix it and press Auto again.'); break; } side=S.unread; }
+    let side=null;
+    for(let tries=1; tries<=3 && auto && !side; tries++){
+      alertBox(tries===1?'Auto: reading card…':`Auto: reading again (try ${tries} of 3)…`);
+      const r=await scanOnce(); side=r&&r.side;
+      if(!side){ await sleep(250); if(!stable()) await sleep(300); }
+    }
+    if(!auto) break;
+    if(!side){ count.U++; showStats(); }
+    if(!side && !online){ alertBox("Auto: couldn't read this card. Adjust it or swap in the next one."); }
+    else if(!side){ if(S.unread==='stop'){ setAuto(false); alertBox('Stopped: card could not be read. Fix it and press Auto again.'); break; } side=S.unread; }
     if(online){
       const ok=await flick(side);
       if(!ok){ setAuto(false); alertBox('Stopped: the sorter did not answer.'); break; }
       detHist=[]; await sleep(350);
       if(!lastDet){ await sleep(500); if(!lastDet){ setAuto(false); alertBox('Hopper empty. Done with this pass.'); break; } }
     }else{
-      alertBox('Auto: done. Take this card away and put the next one down.');
+      if(side) alertBox('Auto: done. Take this card away and put the next one down.');
       const ref=detHist[detHist.length-1]; let gone=0;
       while(auto){ await sleep(150); const d=lastDet;
         gone = d ? 0 : gone+1;
@@ -488,7 +510,8 @@ async function setAuto(on){
 // ---------- wiring ----------
 $('bCam').onclick=startCam;
 $('bScan').onclick=scanOnce;
-$('bAuto').onclick=()=>setAuto(!auto);
+$('bAuto').onclick=()=>{ try{ actx=actx||new (window.AudioContext||window.webkitAudioContext)(); actx.resume(); }catch(e){} setAuto(!auto); };
+$('bScan').addEventListener('click',()=>{ try{ actx=actx||new (window.AudioContext||window.webkitAudioContext)(); actx.resume(); }catch(e){} });
 $('bConn').onclick=connect;
 $('bL').onclick=()=>flick('L'); $('bR').onclick=()=>flick('R');
 $('bPick').onclick=()=>{ picking=true; $('bPick').textContent='Now tap the background'; };
